@@ -57,6 +57,17 @@ aws sts get-caller-identity
 pip install ansible-core
 ```
 
+## Quick start
+
+From the project root:
+
+```bash
+./deploy.sh         # first run creates the state storage, then deploys
+./destroy.sh        # removes everything the deploy created (asks first)
+```
+
+The steps below do the same things by hand.
+
 ## Step 1: create the state bucket (once per account)
 
 ```bash
@@ -175,6 +186,7 @@ if you no longer need it.
 | Services never become stable | The circuit breaker rolls back. Check the service events in the ECS console and the `api` or `worker` log group. |
 | `/readyz` returns 503 | The API cannot reach the database. Check the secret value and the database security group. |
 | Smoke job ends `dead` | Read `last_error` in the Ansible output. It usually means the partner is not reachable: check the partner service is running. |
+| `explicit deny in a service control policy` | Your AWS account belongs to an organization whose policy blocks this user from creating S3 buckets or DynamoDB tables. Only the organization administrator can change it. Ask them to allow `s3:CreateBucket` and `dynamodb:CreateTable` for your user, or run the deploy with an AWS account you administer. |
 | Image architecture error (`exec format error`) | The image was built for the wrong CPU. The playbook builds `linux/amd64`, which is what Fargate uses here. |
 
 ## Limitations of this deployment

@@ -38,11 +38,15 @@ fi
 aws sts get-caller-identity >/dev/null 2>&1 || fail "AWS credentials do not work. Run 'aws configure' (or set AWS_PROFILE), then run again."
 echo "   Deploying as: $(aws sts get-caller-identity --query Arn --output text)"
 
+if [ ! -f "$DEPLOY/terraform/backend.hcl" ] || grep -q "CHANGE-ME" "$DEPLOY/terraform/backend.hcl"; then
+  echo "== Creating the Terraform state storage (first run only) =="
+  "$HERE/bootstrap.sh"
+fi
+
 cd "$DEPLOY/terraform"
-[ -f backend.hcl ] || fail "create deploy/terraform/backend.hcl from backend.hcl.example and set the bucket name."
-[ -f terraform.tfvars ] || fail "create deploy/terraform/terraform.tfvars from terraform.tfvars.example."
-if grep -q "CHANGE-ME" backend.hcl; then
-  fail "backend.hcl still contains CHANGE-ME. Set the bucket name that bootstrap/ created."
+if [ ! -f terraform.tfvars ]; then
+  cp terraform.tfvars.example terraform.tfvars
+  echo "Created terraform.tfvars from the example. Review it before a production deploy."
 fi
 
 echo "== Terraform: create the infrastructure (services off) =="
