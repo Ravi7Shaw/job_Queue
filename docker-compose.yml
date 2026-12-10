@@ -75,13 +75,12 @@ services:
     build: .
     command: ["uvicorn", "jobqueue.partner:create_partner_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
     environment:
-      PARTNER_DB: /data/partner.sqlite3
+      # /tmp is writable by the app user. A named volume here starts root-owned and
+      # the partner cannot open its database. The ledger is reset on restart, which is fine locally.
+      PARTNER_DB: /tmp/partner.sqlite3
       PARTNER_MODE: idempotent
       PARTNER_FAIL_RATE: "0"
       PARTNER_DROP_RATE: "0"
-    volumes:
-      - partner-data:/data
 
 volumes:
   db-data:
-  partner-data:

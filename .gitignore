@@ -13,6 +13,9 @@ __pycache__/
 .env.*
 *.pem
 
+# Local run state written by scripts/local_start.sh (client key)
+.local/
+
 # Mentor-only material: never published. See mentor/ in the local copy.
 mentor/
 

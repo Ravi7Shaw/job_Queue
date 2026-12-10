@@ -19,6 +19,21 @@ testing and using the service. `LIMITATIONS.md` lists how it can still fail.
 database side effects idempotent, call `ctx.checkpoint()` before each external call, and raise
 `PermanentError` or `RetryableError` correctly. Section 12.2 of the design has the full list.
 
+## Run it locally (one command)
+
+Requires Docker Desktop (or Docker Engine) with Compose v2.
+
+```bash
+scripts/local_start.sh            # start everything, create a local client key
+scripts/local_start.sh --test     # also run the unit and integration tests
+scripts/local_start.sh --smoke    # also submit a job and wait for it to succeed
+scripts/local_stop.sh             # stop everything, keep the data
+scripts/local_stop.sh --purge     # stop and delete the database, .env and .local/
+```
+
+`local_start.sh` writes the admin key to `.env` and the client key to `.local/api_key`.
+Both files are git-ignored. The API is at http://localhost:8000.
+
 ## Quick start
 
 Requires Docker with Compose.
