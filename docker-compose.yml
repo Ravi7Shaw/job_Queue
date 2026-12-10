@@ -1,0 +1,87 @@
+# Local stack: PostgreSQL 15, migrations, API, workers, mock partner, retention job.
+# Start with:  ADMIN_KEY=change-me docker compose up --build
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://jobqueue:jobqueue@db:5432/jobqueue
+  LEASE_SECONDS: "30"
+  HEARTBEAT_SECONDS: "10"
+  SHUTDOWN_GRACE_SECONDS: "30"
+  PARTNER_URL: http://partner:8001
+
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: jobqueue
+      POSTGRES_PASSWORD: jobqueue
+      POSTGRES_DB: jobqueue
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jobqueue -d jobqueue"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    environment:
+      <<: *app-env
+      ADMIN_KEY: ${ADMIN_KEY:?set ADMIN_KEY}
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    build: .
+    command: ["python", "-m", "jobqueue.worker"]
+    environment: *app-env
+    deploy:
+      replicas: 2
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      partner:
+        condition: service_started
+    stop_grace_period: 60s
+
+  purge:
+    build: .
+    command: ["python", "-m", "jobqueue.purge"]
+    environment:
+      <<: *app-env
+      PURGE_INTERVAL_SECONDS: "3600"
+      RETENTION_DAYS: "30"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  partner:
+    build: .
+    command: ["uvicorn", "jobqueue.partner:create_partner_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      PARTNER_DB: /data/partner.sqlite3
+      PARTNER_MODE: idempotent
+      PARTNER_FAIL_RATE: "0"
+      PARTNER_DROP_RATE: "0"
+    volumes:
+      - partner-data:/data
+
+volumes:
+  db-data:
+  partner-data:

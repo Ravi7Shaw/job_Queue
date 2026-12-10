@@ -1,0 +1,28 @@
+# Python and tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.sqlite3
+
+# Secrets and environment files
+.env
+.env.*
+*.pem
+
+# Mentor-only material: never published. See mentor/ in the local copy.
+mentor/
+
+# Terraform: state and variables can contain passwords and keys
+.terraform/
+*.tfstate
+*.tfstate.*
+deploy/terraform/terraform.tfvars
+deploy/terraform/backend.hcl
+
+# Operating system
+.DS_Store
+Thumbs.db

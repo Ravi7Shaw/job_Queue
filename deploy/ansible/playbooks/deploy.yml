@@ -1,0 +1,268 @@
+---
+# Build the image, push it, migrate the database, start the services, and prove it works.
+#
+# Run after deploy/scripts/deploy.sh has created the infrastructure:
+#   ansible-playbook playbooks/deploy.yml
+# Run one stage only with tags, for example:  --tags smoke
+- name: Release the job queue to AWS
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    terraform_dir: "{{ playbook_dir }}/../../terraform"
+    repo_root: "{{ playbook_dir }}/../../.."
+
+  tasks:
+    # Set once per run. A lookup in vars would be re-evaluated at every use,
+    # so the smoke test's idempotency key would change between requests.
+    - name: Choose the release tag for this run
+      ansible.builtin.set_fact:
+        image_tag: "{{ lookup('ansible.builtin.pipe', 'date -u +%Y%m%d%H%M%S') }}"
+      tags: [always]
+
+    - name: Read the Terraform outputs
+      ansible.builtin.command: terraform -chdir={{ terraform_dir }} output -json
+      register: tf_raw
+      changed_when: false
+      tags: [always]
+
+    - name: Parse the outputs
+      ansible.builtin.set_fact:
+        tf: "{{ tf_raw.stdout | from_json }}"
+      tags: [always]
+
+    - name: Stop early if the infrastructure is missing
+      ansible.builtin.assert:
+        that:
+          - tf.ecr_repository_url is defined
+        fail_msg: "No infrastructure found. Run deploy/scripts/deploy.sh first."
+      tags: [always]
+
+    # ---- build -----------------------------------------------------------
+
+    - name: Log in to Amazon ECR
+      ansible.builtin.shell: |
+        set -o pipefail
+        aws ecr get-login-password --region "{{ tf.region.value }}" \
+          | docker login --username AWS --password-stdin "{{ tf.ecr_repository_url.value.split('/')[0] }}"
+      args:
+        executable: /bin/bash
+      changed_when: true
+      tags: [build]
+
+    - name: Build the image for linux/amd64 and push it
+      community.docker.docker_image:
+        name: "{{ tf.ecr_repository_url.value }}"
+        tag: "{{ image_tag }}"
+        source: build
+        build:
+          path: "{{ repo_root }}"
+          platform: linux/amd64
+          pull: true
+        push: true
+        force_source: true
+      tags: [build]
+
+    # ---- infrastructure with the new image, services still off -----------
+
+    - name: Apply the infrastructure with the new image tag (services still off)
+      ansible.builtin.command: >-
+        terraform -chdir={{ terraform_dir }} apply -auto-approve -input=false
+        -var image_tag={{ image_tag }} -var deploy_services=false
+      changed_when: true
+      tags: [deploy]
+
+    # ---- migration before any service starts -----------------------------
+
+    - name: Run the database migration as a one-off task
+      ansible.builtin.command:
+        argv:
+          - "{{ playbook_dir }}/../files/run_migration.sh"
+          - "{{ tf.region.value }}"
+          - "{{ tf.cluster_name.value }}"
+          - "{{ tf.migrate_task_family.value }}"
+          - "{{ tf.private_subnet_ids.value | join(',') }}"
+          - "{{ tf.ecs_security_group_id.value }}"
+      register: migration
+      changed_when: true
+      tags: [migrate, deploy]
+
+    # ---- services ---------------------------------------------------------
+
+    - name: Start the services
+      ansible.builtin.command: >-
+        terraform -chdir={{ terraform_dir }} apply -auto-approve -input=false
+        -var image_tag={{ image_tag }} -var deploy_services=true
+      changed_when: true
+      tags: [deploy]
+
+    - name: Wait for the services to become stable
+      ansible.builtin.command:
+        argv:
+          - aws
+          - ecs
+          - wait
+          - services-stable
+          - --region
+          - "{{ tf.region.value }}"
+          - --cluster
+          - "{{ tf.cluster_name.value }}"
+          - --services
+          - "{{ tf.api_service_name.value }}"
+          - "{{ tf.worker_service_name.value }}"
+          - "{{ tf.partner_service_name.value }}"
+      changed_when: false
+      tags: [deploy]
+
+    # ---- smoke test: the same checks as a client and an operator ----------
+
+    - name: Read the admin key from Secrets Manager
+      ansible.builtin.command:
+        argv:
+          - aws
+          - secretsmanager
+          - get-secret-value
+          - --region
+          - "{{ tf.region.value }}"
+          - --secret-id
+          - "{{ tf.admin_key_secret_arn.value }}"
+          - --query
+          - SecretString
+          - --output
+          - text
+      register: admin_secret
+      changed_when: false
+      no_log: true
+      tags: [smoke]
+
+    - name: Wait for the API readiness probe
+      ansible.builtin.uri:
+        url: "{{ tf.api_url.value }}/readyz"
+        status_code: 200
+        return_content: false
+      register: ready
+      until: ready.status is defined and ready.status == 200
+      retries: 40
+      delay: 10
+      failed_when: false
+      tags: [smoke]
+
+    - name: Create a short-lived smoke-test client key
+      ansible.builtin.uri:
+        url: "{{ tf.api_url.value }}/admin/keys"
+        method: POST
+        headers:
+          X-Admin-Key: "{{ admin_secret.stdout }}"
+        body_format: json
+        body:
+          namespace: "smoke-{{ image_tag }}"
+        status_code: 201
+      register: smoke_key
+      no_log: true
+      tags: [smoke]
+
+    - name: Submit a job
+      ansible.builtin.uri:
+        url: "{{ tf.api_url.value }}/jobs"
+        method: POST
+        headers:
+          X-API-Key: "{{ smoke_key.json.api_key }}"
+          Idempotency-Key: "smoke-{{ image_tag }}-1"
+        body_format: json
+        body:
+          job_name: send_email
+          payload:
+            to: smoke@example.com
+            template: smoke
+        status_code: 201
+      register: submitted
+      no_log: true
+      tags: [smoke]
+
+    - name: Submit the same request again with the same key (must replay, not duplicate)
+      ansible.builtin.uri:
+        url: "{{ tf.api_url.value }}/jobs"
+        method: POST
+        headers:
+          X-API-Key: "{{ smoke_key.json.api_key }}"
+          Idempotency-Key: "smoke-{{ image_tag }}-1"
+        body_format: json
+        body:
+          job_name: send_email
+          payload:
+            to: smoke@example.com
+            template: smoke
+        status_code: 200
+      register: replayed
+      no_log: true
+      tags: [smoke]
+
+    - name: Assert the replay returned the same job
+      ansible.builtin.assert:
+        that:
+          - replayed.json.id == submitted.json.id
+        fail_msg: "Idempotent replay created a different job. This is a bug."
+        success_msg: "Idempotent replay returned the original job."
+      tags: [smoke]
+
+    - name: Wait until a worker finishes the job through the partner
+      ansible.builtin.uri:
+        url: "{{ tf.api_url.value }}/jobs/{{ submitted.json.id }}"
+        headers:
+          X-API-Key: "{{ smoke_key.json.api_key }}"
+        status_code: 200
+        return_content: true
+      register: job_state
+      until: job_state.json.status in ['succeeded', 'dead']
+      retries: 60
+      delay: 5
+      no_log: true
+      tags: [smoke]
+
+    - name: Assert the job succeeded
+      ansible.builtin.assert:
+        that:
+          - job_state.json.status == 'succeeded'
+        fail_msg: "The smoke job ended {{ job_state.json.status }}: {{ job_state.json.last_error }}"
+        success_msg: "The smoke job succeeded."
+      tags: [smoke]
+
+    - name: Check system health as an operator
+      ansible.builtin.uri:
+        url: "{{ tf.api_url.value }}/stats"
+        headers:
+          X-Admin-Key: "{{ admin_secret.stdout }}"
+        status_code: 200
+        return_content: true
+      register: stats
+      no_log: true
+      tags: [smoke]
+
+    - name: Assert at least one worker is alive
+      ansible.builtin.assert:
+        that:
+          - stats.json.system.live_workers >= 1
+        fail_msg: "No live workers are registered."
+        success_msg: "Live workers: {{ stats.json.system.live_workers }}"
+      tags: [smoke]
+
+    - name: Revoke the smoke-test key
+      ansible.builtin.uri:
+        url: "{{ tf.api_url.value }}/admin/keys/{{ smoke_key.json.key_id }}/revoke"
+        method: POST
+        headers:
+          X-Admin-Key: "{{ admin_secret.stdout }}"
+        status_code: 200
+      no_log: true
+      tags: [smoke]
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "Image tag deployed: {{ image_tag }}"
+          - "API: {{ tf.api_url.value }}"
+          - "Admin key secret: {{ tf.admin_key_secret_arn.value }}"
+          - "Read the admin key: aws secretsmanager get-secret-value --region {{ tf.region.value }} --secret-id {{ tf.admin_key_secret_arn.value }} --query SecretString --output text"
+          - "Smoke test passed: a job was submitted, replayed, and succeeded through the partner."
+      tags: [always]

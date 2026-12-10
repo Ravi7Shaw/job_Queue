@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+tests
+mentor
+deploy
+**/__pycache__
+*.pyc
+*.sqlite3
+.mypy_cache
+.ruff_cache
+.pytest_cache

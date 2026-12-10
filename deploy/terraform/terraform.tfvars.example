@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars and change what you need. Never commit terraform.tfvars.
+project     = "jobqueue"
+environment = "demo"
+region      = "us-east-1"
+
+# Demo defaults: cheaper, easy to remove. Change these for anything you keep.
+single_nat_gateway    = true
+db_multi_az           = true
+db_skip_final_snapshot = true
+db_deletion_protection = false
+
+# Restrict who can reach the load balancer if you can (your IP, for example).
+ingress_cidrs = ["0.0.0.0/0"]
+
+# Optional: HTTPS needs an ACM certificate for a domain you control.
+# certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/..."
+
+# Optional: alarm emails.
+# alert_email = "you@example.com"
