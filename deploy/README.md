@@ -57,6 +57,23 @@ aws sts get-caller-identity
 pip install ansible-core
 ```
 
+## Arch Linux
+
+```bash
+sudo pacman -S --needed terraform docker docker-buildx docker-compose
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"     # then log out and back in
+
+# In the project virtual environment (Arch blocks system-wide pip installs):
+python3 -m pip install ansible-core docker
+```
+
+`aws-cli-v2` comes from the AUR (for example with yay: `yay -S aws-cli-v2`).
+
+## Free plan accounts
+
+Some AWS accounts are on the free plan, which limits what you can create. The demo defaults fit it: one NAT gateway, Multi-AZ off, one day of backups. The NAT gateway and the load balancer are not covered by the free plan, so check the Billing page. If a deploy fails part-way, the resources that were created keep running and billing until you run `./destroy.sh` or deploy again to finish.
+
 ## Quick start
 
 From the project root:
@@ -186,7 +203,8 @@ if you no longer need it.
 | Services never become stable | The circuit breaker rolls back. Check the service events in the ECS console and the `api` or `worker` log group. |
 | `/readyz` returns 503 | The API cannot reach the database. Check the secret value and the database security group. |
 | Smoke job ends `dead` | Read `last_error` in the Ansible output. It usually means the partner is not reachable: check the partner service is running. |
-| `explicit deny in a service control policy` | Your AWS account belongs to an organization whose policy blocks this user from creating S3 buckets or DynamoDB tables. Only the organization administrator can change it. Ask them to allow `s3:CreateBucket` and `dynamodb:CreateTable` for your user, or run the deploy with an AWS account you administer. |
+| `FreeTierRestrictionError` | Your account is on the AWS free plan, which limits database backups and Multi-AZ. In `deploy/terraform/terraform.tfvars` set `db_multi_az = false` and `db_backup_retention_days = 1`, then run `./deploy.sh` again. Terraform continues from the resources already created. |
+| `explicit deny in a service control policy` | Your AWS account belongs to an organization whose policy blocks this user for that service and region. Only the organization administrator can change it. Ask them which regions and services your user may use. Set `region` in `deploy/terraform/terraform.tfvars` to a region they allow, then run `./deploy.sh` again. If they allow nothing for this project, use an AWS account you administer. |
 | Image architecture error (`exec format error`) | The image was built for the wrong CPU. The playbook builds `linux/amd64`, which is what Fargate uses here. |
 
 ## Limitations of this deployment

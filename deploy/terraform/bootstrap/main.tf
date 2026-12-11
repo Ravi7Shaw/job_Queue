@@ -1,7 +1,8 @@
-# Run once, before anything else. Creates the S3 bucket that holds Terraform state
-# and the DynamoDB table that locks it. This module keeps its own local state.
+# Run once, before anything else. Creates the S3 bucket that holds Terraform state.
+# S3 itself locks the state (use_lockfile), so no DynamoDB table is needed.
+# This module keeps its own local state.
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = ">= 1.10.0"
 
   required_providers {
     aws = {
@@ -59,21 +60,7 @@ resource "aws_s3_bucket_public_access_block" "state" {
   restrict_public_buckets = true
 }
 
-resource "aws_dynamodb_table" "locks" {
-  name         = "jobqueue-tf-locks"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "LockID"
-
-  attribute {
-    name = "LockID"
-    type = "S"
-  }
-}
-
 output "state_bucket" {
   value = aws_s3_bucket.state.bucket
 }
 
-output "lock_table" {
-  value = aws_dynamodb_table.locks.name
-}

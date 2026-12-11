@@ -1,6 +1,6 @@
-# Copy to backend.hcl and fill in the bucket name that bootstrap/ created.
-bucket         = "jobqueue-tfstate-CHANGE-ME"
-key            = "demo/terraform.tfstate"
-region         = "us-east-1"
-dynamodb_table = "jobqueue-tf-locks"
-encrypt        = true
+# Written by deploy/scripts/bootstrap.sh. Edit only if you know why.
+bucket       = "jobqueue-tfstate-CHANGE-ME"
+key          = "demo/terraform.tfstate"
+region       = "us-east-1"
+use_lockfile = true
+encrypt      = true

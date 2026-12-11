@@ -44,7 +44,13 @@ variable "db_instance_class" {
 
 variable "db_multi_az" {
   type    = bool
-  default = true
+  default = false
+}
+
+# Days of automated backups. Free plan accounts are limited to 1 day. Production uses 7.
+variable "db_backup_retention_days" {
+  type    = number
+  default = 1
 }
 
 variable "db_deletion_protection" {

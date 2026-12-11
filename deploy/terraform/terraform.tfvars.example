@@ -3,11 +3,13 @@ project     = "jobqueue"
 environment = "demo"
 region      = "us-east-1"
 
-# Demo defaults: cheaper, easy to remove. Change these for anything you keep.
-single_nat_gateway    = true
-db_multi_az           = true
-db_skip_final_snapshot = true
-db_deletion_protection = false
+# Demo values that fit an AWS free plan account. Production uses db_multi_az = true,
+# db_backup_retention_days = 7, and single_nat_gateway = false.
+single_nat_gateway       = true
+db_multi_az              = false
+db_backup_retention_days = 1
+db_skip_final_snapshot   = true
+db_deletion_protection   = false
 
 # Restrict who can reach the load balancer if you can (your IP, for example).
 ingress_cidrs = ["0.0.0.0/0"]
